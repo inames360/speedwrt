@@ -28,6 +28,10 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # The toolchain is rebuilt in every run, so its timestamps always differ:
+  # compare the compiler itself, or ccache never hits.
+  CCACHE_COMPILERCHECK: content
+  CCACHE_MAXSIZE: 3G
 
 jobs:
   build:
@@ -110,6 +114,8 @@ jobs:
       - name: Configure
         run: |
           bash scripts/prepare-firmware-config.sh '${{ inputs.config_seed }}' .config
+          # Only speeds up CI, so it is not part of the seeds.
+          echo 'CONFIG_CCACHE=y' >> .config
           # 先让 defconfig 补齐/校正配置，再写入版本字段，避免被默认值覆盖
           make defconfig
           BUILD_DATE='${{ steps.version.outputs.date }}' \
@@ -151,6 +157,24 @@ jobs:
             }
           ' tmp/.packageinfo
 
+      # A cache is never updated, only replaced under a new key: the sources get
+      # one when a package changes, the compiler cache with every run.
+      - name: Cache sources
+        uses: actions/cache@v5
+        with:
+          path: dl
+          key: ${{ runner.os }}-dl-${{ inputs.config_seed }}-${{ hashFiles('feeds.conf', inputs.config_seed, 'package/**/Makefile', 'target/linux/generic/kernel-6.18') }}
+          restore-keys: |
+            ${{ runner.os }}-dl-${{ inputs.config_seed }}-
+
+      - name: Cache compiler output
+        uses: actions/cache@v5
+        with:
+          path: .ccache
+          key: ${{ runner.os }}-ccache-${{ inputs.config_seed }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-${{ inputs.config_seed }}-
+
       - name: Download sources
         shell: bash
         run: |
@@ -159,7 +183,7 @@ jobs:
       - name: Build Firmware
         shell: bash
         run: |
-          make -j2 world BUILD_LOG=1 2>&1 | tee build.log
+          make -j$(nproc) world BUILD_LOG=1 2>&1 | tee build.log
 
       - name: Verbose retry on build failure
         if: failure()
