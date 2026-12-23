@@ -1,0 +1,22 @@
+npu-jitter: do not run the ping monitor by default
+
+The daemon pings a public DNS server every 2 seconds for as long as the
+router runs and writes a jitter value to /tmp/npu-jitter.json, which no
+page or script reads.
+
+Run it only with this setting, which a sysupgrade keeps:
+
+  uci set npu-monitor.@jitter[0].enabled='1'; uci commit npu-monitor
+
+--- a/luci-app-airoha-npu/root/etc/init.d/npu-jitter
++++ b/luci-app-airoha-npu/root/etc/init.d/npu-jitter
+@@ -8,6 +8,9 @@ DAEMON=/usr/libexec/npu-jitter-daemon
+ PIDFILE=/var/run/npu-jitter.pid
+ 
+ start_service() {
++	# off unless asked for: it pings the target every 2 seconds
++	[ "$(uci -q get npu-monitor.@jitter[0].enabled)" = "1" ] || return 0
++
+ 	local target
+ 	target=$(uci get npu-monitor.@jitter[0].target 2>/dev/null || echo "223.5.5.5")
+ 
