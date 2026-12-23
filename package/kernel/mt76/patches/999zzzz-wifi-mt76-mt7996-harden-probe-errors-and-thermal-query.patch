@@ -1,0 +1,134 @@
+Subject: wifi: mt76: mt7996: harden probe errors and thermal query
+
+A probe which failed with the NPU active disabled the NAPIs of the NPU RX
+queues twice and hung with dev->mutex held, and so did unbinding the driver.
+Tear those queues down first and clear napi->dev, which the later teardown
+steps check. Stop the NPU when the probe fails after it was started.
+
+The firmware rejecting the eeprom, txbf or dup wtbl command failed only with a
+lost error before the init work became synchronous. Warn and go on, instead of
+coming up without any radio.
+
+MT7996_MCU_CMD_THERMAL_QUERY was the same bit as MT76_MCU_CMD_READ, which is
+stripped before the driver looks at it, so a lost temperature reply still reset
+all radios. Use a free bit, and do not take such a reply for a lost setting.
+
+Move thermal_adc_debug behind the union which must be first in mt7996_dev:
+writing it changed the end of struct ieee80211_local.
+
+---
+--- a/mt7996/dma.c
++++ b/mt7996/dma.c
+@@ -962,6 +962,7 @@ int mt7996_dma_init(struct mt7996_dev *dev)
+ 
+ 	ret = mt7996_npu_rx_queues_init(dev);
+ 	if (ret) {
++		mt76_npu_rx_queues_deinit(&dev->mt76);
+ 		mt7996_dma_rx_napi_disable(dev);
+ 		mt7996_dma_cleanup(dev);
+ 		return ret;
+--- a/mt7996/init.c
++++ b/mt7996/init.c
+@@ -1485,6 +1485,7 @@ static void mt7996_stop_hardware(struct mt7996_dev *dev)
+ {
+ 	cancel_work_sync(&dev->dump_work);
+ 	cancel_work_sync(&dev->reset_work);
++	mt76_npu_rx_queues_deinit(&dev->mt76);
+ 	mt7996_dma_rx_napi_disable(dev);
+ 	mt7996_mcu_exit(dev);
+ 	mt7996_pci_stop_irqs(dev);
+@@ -2044,24 +2045,25 @@ int mt7996_register_device(struct mt7996_dev *dev)
+ 
+ 	mt7996_dma_rro_start(dev);
+ 
++	/* Wi-Fi works without these, so they do not fail the probe */
+ 	ret = mt7996_mcu_set_eeprom(dev);
+ 	if (ret)
+-		goto stop_hw;
++		dev_warn(dev->mt76.dev, "failed to set eeprom: %d\n", ret);
+ 
+ 	mt7996_mac_init(dev);
+ 
+ 	ret = mt7996_txbf_init(dev);
+ 	if (ret)
+-		goto stop_hw;
++		dev_warn(dev->mt76.dev, "failed to init txbf: %d\n", ret);
+ 
+ 	ret = mt7996_mcu_set_dup_wtbl(dev);
+ 	if (ret)
+-		goto stop_hw;
++		dev_warn(dev->mt76.dev, "failed to set dup wtbl: %d\n", ret);
+ 
+ 	ret = mt76_register_device(&dev->mt76, true, mt76_rates,
+ 				   ARRAY_SIZE(mt76_rates));
+ 	if (ret)
+-		goto stop_hw;
++		goto stop_npu;
+ 
+ 	mt7996_init_led_mux(dev);
+ 
+@@ -2087,6 +2089,9 @@ unregister:
+ 	mt7996_for_each_phy(dev, phy)
+ 		mt7996_unregister_thermal(phy);
+ 	mt76_unregister_device(&dev->mt76);
++stop_npu:
++	if (mt7996_npu_hw_stop(dev))
++		dev_warn(dev->mt76.dev, "Failed to stop NPU after probe error\n");
+ stop_hw:
+ 	mt7996_stop_hardware(dev);
+ 
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -496,7 +496,8 @@ mt7996_mcu_cmd_lost(struct mt76_dev *mdev, int cmd)
+ {
+ 	struct mt7996_dev *dev = container_of(mdev, struct mt7996_dev, mt76);
+ 
+-	if (cmd & (MT7996_MCU_CMD_BCN_TEMPLATE | MT7996_MCU_CMD_L1_TRIGGER))
++	if (cmd & (MT7996_MCU_CMD_BCN_TEMPLATE | MT7996_MCU_CMD_L1_TRIGGER |
++		   MT7996_MCU_CMD_THERMAL_QUERY))
+ 		return;
+ 
+ 	spin_lock_bh(&dev->mt76.lock);
+--- a/mt7996/mcu.h
++++ b/mt7996/mcu.h
+@@ -6,8 +6,10 @@
+ #ifndef __MT7996_MCU_H
+ #define __MT7996_MCU_H
+ 
+-/* Host-only policy bit, never sent in on-wire MCU fields. */
+-#define MT7996_MCU_CMD_THERMAL_QUERY BIT(30)
++/* Host-only policy bit, never sent in on-wire MCU fields. Not BIT(30), which
++ * is MT76_MCU_CMD_READ and stripped before the driver sees it.
++ */
++#define MT7996_MCU_CMD_THERMAL_QUERY BIT(24)
+ 
+ #include "../mt76_connac_mcu.h"
+ 
+--- a/mt7996/mt7996.h
++++ b/mt7996/mt7996.h
+@@ -734,12 +734,13 @@ struct mt7996_thermal_adc_debug {
+ };
+ 
+ struct mt7996_dev {
+-	struct mt7996_thermal_adc_debug thermal_adc_debug;
+ 	union { /* must be first */
+ 		struct mt76_dev mt76;
+ 		struct mt76_phy mphy;
+ 	};
+ 
++	struct mt7996_thermal_adc_debug thermal_adc_debug;
++
+ 	struct mt7996_phy *radio_phy[MT7996_MAX_RADIOS];
+ 	struct wiphy_radio radios[MT7996_MAX_RADIOS];
+ 	struct wiphy_radio_freq_range radio_freqs[MT7996_MAX_RADIOS];
+--- a/npu.c
++++ b/npu.c
+@@ -600,6 +600,8 @@ void mt76_npu_rx_queues_deinit(struct mt76_dev *dev)
+ 		napi_disable(&dev->napi[i]);
+ 		airoha_npu_wlan_disable_irq(npu, index);
+ 		netif_napi_del(&dev->napi[i]);
++		/* the teardown paths skip a NAPI without a device */
++		dev->napi[i].dev = NULL;
+ 		mt76_npu_queue_cleanup(dev, q);
+ 		page_pool_destroy(q->page_pool);
+ 		q->page_pool = NULL;
