@@ -8,10 +8,11 @@ SKU ABI.
 
 Adapted from YYH2913/mt76 commit 0b717c591b6138163bbdbec0a47296a6d709a45e.
 
+---
 diff --git a/eeprom.c b/eeprom.c
 --- a/eeprom.c
 +++ b/eeprom.c
-@@ -483,6 +483,44 @@
+@@ -483,6 +483,44 @@ mt76_apply_multi_array_limit(struct mt76_dev *dev, s8 *pwr, size_t pwr_len,
  	}
  }
  
@@ -56,7 +57,7 @@ diff --git a/eeprom.c b/eeprom.c
  s8 mt76_get_rate_power_limits(struct mt76_phy *phy,
  			      struct ieee80211_channel *chan,
  			      struct mt76_power_limits *dest,
-@@ -496,6 +534,7 @@
+@@ -496,6 +534,7 @@ s8 mt76_get_rate_power_limits(struct mt76_phy *phy,
  	size_t len;
  	s8 max_power = -127;
  	s8 txs_delta;
@@ -64,7 +65,7 @@ diff --git a/eeprom.c b/eeprom.c
  	int n_chains = hweight16(phy->chainmask);
  
  	memset(dest, target_power, sizeof(*dest) - sizeof(dest->path));
-@@ -554,6 +593,26 @@
+@@ -554,6 +593,26 @@ s8 mt76_get_rate_power_limits(struct mt76_phy *phy,
  				     ARRAY_SIZE(dest->ru), val, len, target_power,
  				     txs_delta, &max_power, n_chains, MT76_SKU_RATE);
  
@@ -91,7 +92,7 @@ diff --git a/eeprom.c b/eeprom.c
  	val = mt76_get_of_array_s8(np, "paths-cck", &len, ARRAY_SIZE(dest->path.cck));
  	mt76_apply_array_limit(dev, dest->path.cck, ARRAY_SIZE(dest->path.cck), val,
  			       target_power, txs_delta, &max_power, n_chains, MT76_SKU_BACKOFF);
-@@ -579,7 +638,7 @@
+@@ -579,7 +638,7 @@ s8 mt76_get_rate_power_limits(struct mt76_phy *phy,
  
  	of_node_put(np);
  

@@ -16,14 +16,10 @@ Assisted-by: Codex:gpt-5.6-sol
 Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
 Signed-off-by: naoki66 <naoki66@qq.com>
 ---
- mt7996/mcu.c | 14 +++++++++++---
- 1 file changed, 11 insertions(+), 3 deletions(-)
-
 diff --git a/mt7996/mcu.c b/mt7996/mcu.c
-index 65b171b1..c287cd81 100644
 --- a/mt7996/mcu.c
 +++ b/mt7996/mcu.c
-@@ -4142,9 +4142,11 @@ mt7996_mcu_sta_rate_ctrl_tlv(struct sk_buff *skb, struct mt7996_dev *dev,
+@@ -4154,9 +4154,11 @@ mt7996_mcu_sta_rate_ctrl_tlv(struct sk_buff *skb, struct mt7996_dev *dev,
  			     struct mt7996_vif_link *link)
  {
  #define INIT_RCPI 180
@@ -35,7 +31,7 @@ index 65b171b1..c287cd81 100644
  	struct cfg80211_chan_def *chandef;
  	struct sta_rec_ra_uni *ra;
  	enum nl80211_band band;
-@@ -4165,11 +4167,17 @@ mt7996_mcu_sta_rate_ctrl_tlv(struct sk_buff *skb, struct mt7996_dev *dev,
+@@ -4177,11 +4179,17 @@ mt7996_mcu_sta_rate_ctrl_tlv(struct sk_buff *skb, struct mt7996_dev *dev,
  	ra->auto_rate = true;
  	ra->phy_mode = mt76_connac_get_phy_mode(mphy, vif, band, link_sta);
  	ra->channel = chandef->chan->hw_value;

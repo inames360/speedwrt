@@ -24,7 +24,11 @@ STUBS = r'''
 
 typedef uint8_t u8;
 enum { MT_BAND0, MT_BAND1, MT_BAND2 };
-enum { DEV_PATH_MTK_WDMA = 9, MT7996_WTBL_STA = 1024 };
+enum { DEV_PATH_MTK_WDMA = 9, STA_LIMIT = 1024 };
+#define unlikely(value) (value)
+#define READ_ONCE(value) (value)
+static unsigned int rcu_checks;
+#define lockdep_assert_in_rcu_read_lock() ((void)rcu_checks++)
 struct kernel_param { void *arg; };
 struct kernel_param_ops {
     int (*set)(const char *, const struct kernel_param *);
@@ -78,6 +82,8 @@ static bool of_machine_is_compatible(const char *name)
 { return !strcmp(board, name); }
 static bool is_mt7996(struct mt76_dev *dev) { return dev->eagle; }
 static bool mt76_npu_device_active(struct mt76_dev *dev) { return dev->npu; }
+static unsigned int mt7996_wtbl_sta_limit(struct mt7996_dev *dev)
+{ (void)dev; return STA_LIMIT; }
 static struct mt7996_dev *mt7996_hw_dev(struct ieee80211_hw *hw)
 { return hw->dev; }
 static struct mt7996_vif_link *mt7996_vif_link(
@@ -191,8 +197,13 @@ int main(void)
     station.wcid.sta = false;
     assert(mt7996_net_fill_forward_path(&hw, &vif, &sta, &ctx, &path) == -EIO);
     station.wcid.sta = true;
-    station.wcid.idx = MT7996_WTBL_STA + 1;
+    station.wcid.idx = STA_LIMIT;
     assert(mt7996_net_fill_forward_path(&hw, &vif, &sta, &ctx, &path) == -EIO);
+    station.wcid.idx = STA_LIMIT - 1;
+    assert(!mt7996_net_fill_forward_path(&hw, &vif, &sta, &ctx, &path));
+    assert(mt7996_net_fill_forward_path(&hw, NULL, &sta, &ctx, &path) == -EIO);
+    assert(mt7996_net_fill_forward_path(&hw, &vif, NULL, &ctx, &path) == -EIO);
+    assert(rcu_checks);
     printf("TX mapping: %u cases, parameter validation and error paths passed\n", cases);
 }
 '''

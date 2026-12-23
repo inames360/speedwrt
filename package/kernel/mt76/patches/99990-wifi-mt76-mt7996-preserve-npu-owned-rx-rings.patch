@@ -10,11 +10,11 @@ offload is active and schedule only registered NAPIs from the IRQ tasklet.
 Bind MT_RXQ_TXFREE_BAND0 to the NPU only on MT7996; MT7992 uses
 MT_RXQ_MAIN_WA for its NPU TXFREE ring.
 
+---
 diff --git a/dma.c b/dma.c
-index 1d4c577d..9088cd6e 100644
 --- a/dma.c
 +++ b/dma.c
-@@ -899,6 +899,9 @@ mt76_dma_rx_cleanup(struct mt76_dev *dev, struct mt76_queue *q)
+@@ -907,6 +907,9 @@ mt76_dma_rx_cleanup(struct mt76_dev *dev, struct mt76_queue *q)
  	if (!q->ndesc)
  		return;
  
@@ -24,7 +24,7 @@ index 1d4c577d..9088cd6e 100644
  	if (mt76_queue_is_npu(q)) {
  		mt76_npu_queue_cleanup(dev, q);
  		return;
-@@ -941,6 +944,10 @@ mt76_dma_rx_reset(struct mt76_dev *dev, enum mt76_rxq_id qid)
+@@ -942,6 +945,10 @@ mt76_dma_rx_reset(struct mt76_dev *dev, enum mt76_rxq_id qid)
  
  	if (!q->ndesc)
  		return;
@@ -35,7 +35,7 @@ index 1d4c577d..9088cd6e 100644
  
  	if (!mt76_queue_is_wed_rro_ind(q) &&
  	    !mt76_queue_is_wed_rro_rxdmad_c(q) && !mt76_queue_is_npu(q)) {
-@@ -1170,7 +1177,8 @@ mt76_dma_init(struct mt76_dev *dev,
+@@ -1171,7 +1178,8 @@ mt76_dma_init(struct mt76_dev *dev,
  	init_completion(&dev->mmio.wed_reset_complete);
  
  	mt76_for_each_q_rx(dev, i) {
@@ -46,10 +46,9 @@ index 1d4c577d..9088cd6e 100644
  
  		mt76_dma_rx_queue_init(dev, i, poll);
 diff --git a/mt7996/dma.c b/mt7996/dma.c
-index cb2da4c6..1abc6ff7 100644
 --- a/mt7996/dma.c
 +++ b/mt7996/dma.c
-@@ -642,6 +642,9 @@ void mt7996_dma_rro_start(struct mt7996_dev *dev)
+@@ -635,6 +635,9 @@ void mt7996_dma_rro_start(struct mt7996_dev *dev)
  		return;
  	}
  
@@ -59,7 +58,7 @@ index cb2da4c6..1abc6ff7 100644
  	if (is_mt7996(&dev->mt76)) {
  		mt76_queue_rx_init(dev, MT_RXQ_MSDU_PAGE_BAND1,
  				   mt76_dma_rx_poll);
-@@ -899,7 +902,8 @@ int mt7996_dma_init(struct mt7996_dev *dev)
+@@ -892,7 +895,8 @@ int mt7996_dma_init(struct mt7996_dev *dev)
  				/* tx free notify event from WA for band0 */
  				dev->mt76.q_rx[MT_RXQ_TXFREE_BAND0].flags = MT_WED_Q_TXFREE;
  				dev->mt76.q_rx[MT_RXQ_TXFREE_BAND0].wed = wed;
@@ -69,7 +68,7 @@ index cb2da4c6..1abc6ff7 100644
  				dev->mt76.q_rx[MT_RXQ_TXFREE_BAND0].flags = MT_NPU_Q_TXFREE(0);
  			}
  
-@@ -1065,6 +1069,10 @@ void mt7996_dma_reset(struct mt7996_dev *dev, bool force)
+@@ -1058,6 +1062,10 @@ void mt7996_dma_reset(struct mt7996_dev *dev, bool force)
  				continue;
  			}
  		}
@@ -81,7 +80,6 @@ index cb2da4c6..1abc6ff7 100644
  	}
  
 diff --git a/mt7996/mmio.c b/mt7996/mmio.c
-index 243d5dfc..8f2a2675 100644
 --- a/mt7996/mmio.c
 +++ b/mt7996/mmio.c
 @@ -764,13 +764,16 @@ static void mt7996_irq_tasklet(struct tasklet_struct *t)

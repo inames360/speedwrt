@@ -20,24 +20,11 @@ Fixes: 98686cd21624 ("wifi: mt76: mt7996: add driver for MediaTek Wi-Fi 7 (802.1
 Cc: stable@vger.kernel.org
 Signed-off-by: Yanghan Ye <yyh94306@gmail.com>
 
-diff --git a/mt7996/debugfs.c b/mt7996/debugfs.c
-index a39ceba9..30197269 100644
---- a/mt7996/debugfs.c
-+++ b/mt7996/debugfs.c
-@@ -1036,7 +1036,7 @@ void mt7996_debugfs_rx_fw_monitor(struct mt7996_dev *dev, const void *data, int
- 
- bool mt7996_debugfs_rx_log(struct mt7996_dev *dev, const void *data, int len)
- {
--	if (get_unaligned_le32(data) != FW_BIN_LOG_MAGIC)
-+	if (len < (int)sizeof(u32) || get_unaligned_le32(data) != FW_BIN_LOG_MAGIC)
- 		return false;
- 
- 	if (dev->relay_fwlog)
+---
 diff --git a/mt7996/mcu.c b/mt7996/mcu.c
-index 73d107db..a9344288 100644
 --- a/mt7996/mcu.c
 +++ b/mt7996/mcu.c
-@@ -682,21 +682,25 @@ static void
+@@ -715,14 +715,18 @@ static void
  mt7996_mcu_rx_log_message(struct mt7996_dev *dev, struct sk_buff *skb)
  {
  #define UNI_EVENT_FW_LOG_FORMAT 0
@@ -57,11 +44,3 @@ index 73d107db..a9344288 100644
  	if (!(rxd->option & MCU_UNI_CMD_EVENT)) {
  		data = (char *)&rxd[1];
  		len = skb->len - sizeof(*rxd);
- 		goto out;
- 	}
- 
--	if (skb->len < sizeof(*rxd) + 4 + sizeof(*tlv))
-+	if (skb->len < sizeof(*rxd) + 4 + sizeof(*tlv) + 4)
- 		return;
- 
- 	tlv = (struct tlv *)((char *)&rxd[1] + 4);

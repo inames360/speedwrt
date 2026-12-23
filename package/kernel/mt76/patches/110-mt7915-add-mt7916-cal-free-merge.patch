@@ -9,8 +9,8 @@ mediatek,eeprom-merge-otp device-tree property.
 Signed-off-by: pbs05 <27010143+pbs05@users.noreply.github.com>
 Signed-off-by: naoki66 <naoki66@qq.com>
 
+---
 diff --git a/mt7915/eeprom.c b/mt7915/eeprom.c
-index 0ab02580..c480b8b5 100644
 --- a/mt7915/eeprom.c
 +++ b/mt7915/eeprom.c
 @@ -2,6 +2,7 @@

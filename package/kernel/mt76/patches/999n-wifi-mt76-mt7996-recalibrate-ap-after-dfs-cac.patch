@@ -6,9 +6,11 @@ beaconable, so firmware receives CH_SWITCH_NORMAL and runs online channel
 calibration. Keep the operation under the existing mt76 mutex and skip it
 during MCU reset or if the active channel no longer matches the switch.
 
+---
+diff --git a/mt7996/main.c b/mt7996/main.c
 --- a/mt7996/main.c
 +++ b/mt7996/main.c
-@@ -1606,6 +1606,22 @@ mt7996_post_channel_switch(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
+@@ -1629,6 +1629,22 @@ mt7996_post_channel_switch(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
  	if (phy->mt76->dfs_state != MT_DFS_STATE_CAC)
  		ret = mt7996_mcu_rdd_resume_tx(phy);
  

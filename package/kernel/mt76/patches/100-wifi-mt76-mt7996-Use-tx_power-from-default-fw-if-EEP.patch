@@ -17,11 +17,7 @@ Fixes: 98686cd21624 ("wifi: mt76: mt7996: add driver for MediaTek Wi-Fi 7 (802.1
 Closes: https://github.com/openwrt/openwrt/issues/17489
 Link: https://github.com/openwrt/mt76/pull/954
 ---
- mt7996/eeprom.c | 32 ++++++++++++++++++++++++++++++++
- 1 file changed, 32 insertions(+)
-
 diff --git a/mt7996/eeprom.c b/mt7996/eeprom.c
-index ec33521d..7f0721e1 100644
 --- a/mt7996/eeprom.c
 +++ b/mt7996/eeprom.c
 @@ -95,6 +95,36 @@ mt7996_eeprom_parse_stream(const u8 *eeprom, u8 band_idx, u8 *path,

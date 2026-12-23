@@ -1,0 +1,36 @@
+Subject: [PATCH] wifi: mt76: mt7996: add a module parameter for DL OFDMA
+
+After some uptime, the first downlink transmission to more than one user
+can leave the rate control of all stations on a 320 MHz 6 GHz radio at
+MCS 1 or 2, until the radio is configured again. Several users of MT7996
+boards, W1700K among them, no longer see it with DL OFDMA disabled on
+all radios. Disabling only DL MU-MIMO does not help.
+
+Add a parameter, so that a board can turn DL OFDMA off until the cause
+is fixed. The default does not change.
+
+Link: https://github.com/openwrt/mt76/issues/1204
+---
+diff --git a/mt7996/mcu.c b/mt7996/mcu.c
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -109,6 +109,10 @@ static bool sr_scene_detect = true;
+ module_param(sr_scene_detect, bool, 0644);
+ MODULE_PARM_DESC(sr_scene_detect, "Enable firmware scene detection algorithm");
+ 
++static bool dl_ofdma = true;
++module_param(dl_ofdma, bool, 0644);
++MODULE_PARM_DESC(dl_ofdma, "Enable DL OFDMA for stations that associate from now on");
++
+ #define MT7996_SKU_PATH_CCK_LEN		5
+ #define MT7996_SKU_PATH_OFDM_LEN	5
+ #define MT7996_SKU_PATH_OFDM_BF_LEN	4
+@@ -3578,7 +3582,7 @@ mt7996_mcu_sta_muru_tlv(struct mt7996_dev *dev, struct sk_buff *skb,
+ 			       link_conf->he_mu_beamformer ||
+ 			       link_conf->vht_mu_beamformer ||
+ 			       link_conf->vht_mu_beamformee;
+-	muru->cfg.ofdma_dl_en = true;
++	muru->cfg.ofdma_dl_en = READ_ONCE(dl_ofdma);
+ 
+ 	if (link_sta->vht_cap.vht_supported)
+ 		muru->mimo_dl.vht_mu_bfee =

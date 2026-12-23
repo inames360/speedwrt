@@ -10,8 +10,8 @@ Keep the existing RX entry checks and EPCS response dispatch. Validate
 the optional RXD groups before dereferencing them, and linearize the skb
 before dispatching MCU events or relaying firmware monitor data.
 
+---
 diff --git a/mt7996/mac.c b/mt7996/mac.c
-index 8afb12e..0a43bc5 100644
 --- a/mt7996/mac.c
 +++ b/mt7996/mac.c
 @@ -348,18 +348,12 @@ mt7996_mac_fill_rx(struct mt7996_dev *dev, enum mt76_rxq_id q,
@@ -128,7 +128,7 @@ index 8afb12e..0a43bc5 100644
  
  		ret = mt7996_mac_fill_rx_rate(dev, status, sband, rxv, &mode);
  		if (ret < 0)
-@@ -1902,7 +1912,8 @@ void mt7996_queue_rx_skb(struct mt76_dev *mdev, enum mt76_rxq_id q,
+@@ -1885,7 +1895,8 @@ void mt7996_queue_rx_skb(struct mt76_dev *mdev, enum mt76_rxq_id q,
  		dev_kfree_skb(skb);
  		break;
  	case PKT_TYPE_RX_FW_MONITOR:
@@ -139,10 +139,9 @@ index 8afb12e..0a43bc5 100644
  		break;
  	case PKT_TYPE_NORMAL:
 diff --git a/mt7996/mcu.c b/mt7996/mcu.c
-index 6c5f5f3..01ac008 100644
 --- a/mt7996/mcu.c
 +++ b/mt7996/mcu.c
-@@ -2315,13 +2315,16 @@ mt7996_mcu_uni_rx_unsolicited_event(struct mt7996_dev *dev, struct sk_buff *skb)
+@@ -2268,13 +2268,16 @@ mt7996_mcu_uni_rx_unsolicited_event(struct mt7996_dev *dev, struct sk_buff *skb)
  
  void mt7996_mcu_rx_event(struct mt7996_dev *dev, struct sk_buff *skb)
  {
