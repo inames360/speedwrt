@@ -48,6 +48,11 @@
 # CONFIG_PACKAGE_luci-app-wechatpush is not set
 # CONFIG_PACKAGE_default-settings-chn is not set
 
+# --- OpenSSH client tools: dropbear provides ssh, scp and dropbearkey ---
+# (openssh-sftp-server stays, for scp and sftp to the router)
+# CONFIG_PACKAGE_openssh-client is not set
+# CONFIG_PACKAGE_openssh-keygen is not set
+
 # --- niche services ---
 # CONFIG_PACKAGE_luci-app-ac-agent is not set
 # CONFIG_PACKAGE_ac-agent is not set
@@ -99,6 +104,8 @@ CONFIG_PACKAGE_airoha-an7581-mt7996-board=y
 # luci-app-naoki66-overview / -fancontrol lived in naoki66's private feed; upstream
 # (995de509) switched naoki66_app to the public naoki66/luci-app-airoha feed, which
 # ships these public equivalents instead (status/NPU page + fan control).
+# CONFIG_PACKAGE_luci-app-naoki66-overview is not set
+# CONFIG_PACKAGE_luci-app-naoki66-fancontrol is not set
 CONFIG_PACKAGE_luci-app-airoha-npu=y
 CONFIG_PACKAGE_luci-app-airoha-fancontrol=y
 CONFIG_PACKAGE_luci-app-mlo=y
@@ -122,6 +129,9 @@ CONFIG_PACKAGE_ip-full=y
 
 # --- additions ---
 CONFIG_PACKAGE_htop=y
+# Diagnostics which run no service.
+CONFIG_PACKAGE_iperf3=y
+CONFIG_PACKAGE_mtr-nojson=y
 # Prometheus node exporter (lua), scraped on :9100.
 CONFIG_PACKAGE_prometheus-node-exporter-lua=y
 # Base package already ships: cpu conntrack entropy filefd loadavg meminfo netclass netdev selinux time uname
