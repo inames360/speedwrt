@@ -1,0 +1,36 @@
+# Differences from upstream
+
+What this fork carries on top of `naoki66/ImmortalWrt-for-Gemtek-brightspeed`,
+for use at the next upstream sync. The commit messages have the details.
+
+## Keep
+
+| Change | Where |
+| --- | --- |
+| Lean seed: overlay and generator | `speedwrt/`, `1710-lean.config` (generated) |
+| `mt7996e dl_ofdma=0` on XR1710G, until openwrt/mt76#1204 is fixed | `package/kernel/mt76` (`Makefile`, `999zzz-*.patch`) |
+| Probe error and thermal query fixes, until upstream has them | `package/kernel/mt76/patches/999zzzz-*.patch` |
+| NPU ping monitor off by default | `patches/feeds/naoki66_app/` |
+| `kernel.panic=10` | `target/linux/airoha/an7581/base-files/etc/sysctl.d/` |
+| Wi-Fi settings kept on sysupgrade, no PON watchdog on XR1710G | `03_wireless`, `17-xr1710g-wifi-defaults`, `99-pon-link-watchdog` |
+| LuCI ubus connection leak fix, until upstream has it | `patches/feeds/luci/modules/luci-base/` |
+| Pinned feeds | `feeds.conf` |
+| CI: caches and parallel build | `.github/workflows/build-firmware.yml` |
+
+After a sync run `bash speedwrt/gen-lean-config.sh` and commit the result.
+
+## Drop once upstream has the same or a newer version
+
+| Change | Version here |
+| --- | --- |
+| Linux | 6.18.68; keep the rebase of `675-07-*.patch` until upstream's own |
+| mt76 | 2026-12-17 (`8ff5a5a13a`); `999zz-*.patch` lists which local fixes it replaced |
+| openssl | 3.5.10 |
+| pcre2 | 10.50 |
+| ustream-ssl | 2026-12-16 |
+| uclient | 2026-12-14 |
+| iwinfo | 2026-12-16 |
+| ca-certificates | 20261130 |
+| dnsmasq | 2.93 with patches 016 to 036 |
+| dropbear | 2026.95 |
+| LuCI fixes in `patches/feeds/luci/`: firewall tooltip, apk `--rdepends` | drop when the luci hash in `feeds.conf` is newer than 2026-12-22 |
