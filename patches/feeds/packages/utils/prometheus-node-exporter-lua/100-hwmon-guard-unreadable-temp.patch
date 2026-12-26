@@ -5,7 +5,7 @@
  PKG_NAME:=prometheus-node-exporter-lua
  PKG_VERSION:=2026.06.05
 -PKG_RELEASE:=1
-+PKG_RELEASE:=2
++PKG_RELEASE:=3
  
  PKG_MAINTAINER:=Etienne CHAMPETIER <champetier.etienne@gmail.com>
  PKG_LICENSE:=Apache-2.0
@@ -15,11 +15,12 @@
  local fs = require "nixio.fs"
  
  local function rtrim(s)
+-  return string.gsub(s, "\n$", "")
 +  if not s then return "" end
-   return string.gsub(s, "\n$", "")
++  return (string.gsub(s, "\n$", ""))
  end
  
-@@ -38,16 +39,21 @@ local function scrape()
+@@ -38,16 +39,22 @@ local function scrape()
      -- Produce node_hwmon_temp_celsius
      for sensor_path in fs.glob(hwmon_path .. "/temp*_input") do
        local sensor = string.gsub(fs.basename(sensor_path), "_input$", "")
@@ -38,7 +39,8 @@
        if string.match(sensor, "^pwm[0-9]+$") then
 -        local pwm = rtrim(get_contents(sensor_path))
 -        metric_pwm({chip=chip, sensor=sensor}, pwm)
-+        local pwm = tonumber(rtrim(get_contents(sensor_path)))
++        local raw = get_contents(sensor_path)
++        local pwm = raw and tonumber(rtrim(raw))
 +        if pwm then
 +          metric_pwm({chip=chip, sensor=sensor}, pwm)
 +        end

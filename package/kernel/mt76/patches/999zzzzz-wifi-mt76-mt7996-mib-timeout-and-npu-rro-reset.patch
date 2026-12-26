@@ -11,52 +11,21 @@ Two issues left all radios unusable after a routine statistics query timed out:
 
 2. On non-WED hardware with Airoha NPU offload, mt7996_dma_reset(dev, true)
    calls mt7996_wfsys_reset(), which clears WFDMA and MT_RRO_* registers, yet
-   mt7996_mac_restart() neither restored WFDMA ring registers for NPU-owned
-   TXFREE/RRO queues nor re-seeded the RRO tables, re-sent the RRO addresses
-   to the NPU, or called mt7996_rro_hw_init(). Add mt7996_rro_reinit() to
-   re-seed and reprogram existing buffers (without reallocating DMA memory) in
-   the same order as probe before __mt7996_npu_hw_init(), and restore ring
-   registers on forced resets without touching NPU-owned descriptors.
+   mt7996_mac_restart() neither re-seeded the RRO tables, re-sent the RRO
+   addresses to the NPU, called mt7996_rro_hw_init(), nor restored the RRO
+   ring registers before __mt7996_npu_hw_init() rewrote only desc_base. Add
+   mt7996_rro_reinit() to re-seed and reprogram existing buffers (without
+   reallocating DMA memory) after mt7996_mcu_init_firmware(), and defer
+   mt76_queue_reset() on RRO queues until after mt7996_rro_hw_init() so
+   MT_RRO_TOP registers (e.g. MT_RXQ_RRO_IND_RING_BASE) are not accessed
+   while unclocked immediately after mt7996_wfsys_reset().
 
 ---
-diff --git a/dma.c b/dma.c
-index ea31dd1..c7e6113 100644
---- a/dma.c
-+++ b/dma.c
-@@ -225,7 +225,9 @@ void mt76_dma_queue_reset(struct mt76_dev *dev, struct mt76_queue *q,
- 		return;
- 
- 	if (!mt76_queue_is_wed_rro_ind(q) &&
--	    !mt76_queue_is_wed_rro_rxdmad_c(q) && !mt76_queue_is_npu(q)) {
-+	    !mt76_queue_is_wed_rro_rxdmad_c(q) && !mt76_queue_is_npu(q) &&
-+	    !mt76_queue_is_npu_txfree(q) &&
-+	    !(mt76_npu_device_active(dev) && mt76_queue_is_wed_rro(q))) {
- 		int i;
- 
- 		/* clear descriptors */
-diff --git a/mt7996/dma.c b/mt7996/dma.c
-index 1c051ae..912da62 100644
---- a/mt7996/dma.c
-+++ b/mt7996/dma.c
-@@ -1072,8 +1072,12 @@ void mt7996_dma_reset(struct mt7996_dev *dev, bool force)
- 		}
- 		if (mt76_npu_device_active(&dev->mt76) &&
- 		    !mtk_wed_device_active(&dev->mt76.mmio.wed) &&
--		    mt7996_has_hwrro(dev) && mt76_queue_is_wed_rro(q))
-+		    (mt76_queue_is_npu_txfree(q) ||
-+		     (mt7996_has_hwrro(dev) && mt76_queue_is_wed_rro(q)))) {
-+			if (force)
-+				mt76_queue_reset(dev, q, true);
- 			continue;
-+		}
- 		mt76_queue_reset(dev, q, true);
- 	}
- 
 diff --git a/mt7996/init.c b/mt7996/init.c
-index fd74ab5..742f1fb 100644
+index fd74ab5..5c539fa 100644
 --- a/mt7996/init.c
 +++ b/mt7996/init.c
-@@ -1276,6 +1276,81 @@ static int mt7996_wed_rro_init(struct mt7996_dev *dev)
+@@ -1276,6 +1276,90 @@ static int mt7996_wed_rro_init(struct mt7996_dev *dev)
  	return mt7996_dma_rro_init(dev);
  }
  
@@ -131,22 +100,32 @@ index fd74ab5..742f1fb 100644
 +
 +	mt7996_rro_hw_init(dev);
 +
-+	if (!mt76_npu_device_active(&dev->mt76))
++	if (mt76_npu_device_active(&dev->mt76)) {
++		mt76_for_each_q_rx(&dev->mt76, i) {
++			struct mt76_queue *q = &dev->mt76.q_rx[i];
++
++			if (mt76_queue_is_wed_rro(q))
++				mt76_queue_reset(dev, q,
++						 !mt76_queue_is_emi(q));
++		}
++	} else {
 +		mt7996_irq_enable(dev, MT_INT_RRO_RX_DONE);
++	}
 +}
 +
  static void mt7996_wed_rro_free(struct mt7996_dev *dev)
  {
  	int i;
 diff --git a/mt7996/mac.c b/mt7996/mac.c
-index 848becf..9375756 100644
+index 848becf..d9c49ca 100644
 --- a/mt7996/mac.c
 +++ b/mt7996/mac.c
-@@ -2662,6 +2662,8 @@ mt7996_mac_restart(struct mt7996_dev *dev)
+@@ -2662,6 +2662,9 @@ mt7996_mac_restart(struct mt7996_dev *dev)
  					    false);
  		mt7996_irq_enable(dev, wed_irq_mask);
  		mt7996_irq_disable(dev, 0);
-+	} else if (mt7996_has_hwrro(dev)) {
++	} else if (mt7996_has_hwrro(dev) &&
++		   mt76_npu_device_active(&dev->mt76)) {
 +		mt7996_rro_reinit(dev);
  	}
  
