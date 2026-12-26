@@ -1,0 +1,194 @@
+Subject: wifi: mt76: mt7996: ignore MIB query timeouts and reinit RRO/NPU on full reset
+
+Two issues left all radios unusable after a routine statistics query timed out:
+
+1. MCU_WM_UNI_CMD_QUERY(GET_MIB_INFO) (0x00130022) is a read-only statistics
+   poll. When a single reply timed out under load, mt7996_mcu_parse_response()
+   and mt7996_mcu_cmd_lost() queued a full chip reset. Exempt it alongside
+   MT7996_MCU_CMD_THERMAL_QUERY, logging a ratelimited warning and returning
+   -ETIMEDOUT while leaving control-command timeouts and the MCU watchdog
+   unchanged.
+
+2. On non-WED hardware with Airoha NPU offload, mt7996_dma_reset(dev, true)
+   calls mt7996_wfsys_reset(), which clears WFDMA and MT_RRO_* registers, yet
+   mt7996_mac_restart() neither restored WFDMA ring registers for NPU-owned
+   TXFREE/RRO queues nor re-seeded the RRO tables, re-sent the RRO addresses
+   to the NPU, or called mt7996_rro_hw_init(). Add mt7996_rro_reinit() to
+   re-seed and reprogram existing buffers (without reallocating DMA memory) in
+   the same order as probe before __mt7996_npu_hw_init(), and restore ring
+   registers on forced resets without touching NPU-owned descriptors.
+
+---
+diff --git a/dma.c b/dma.c
+index ea31dd1..c7e6113 100644
+--- a/dma.c
++++ b/dma.c
+@@ -225,7 +225,9 @@ void mt76_dma_queue_reset(struct mt76_dev *dev, struct mt76_queue *q,
+ 		return;
+ 
+ 	if (!mt76_queue_is_wed_rro_ind(q) &&
+-	    !mt76_queue_is_wed_rro_rxdmad_c(q) && !mt76_queue_is_npu(q)) {
++	    !mt76_queue_is_wed_rro_rxdmad_c(q) && !mt76_queue_is_npu(q) &&
++	    !mt76_queue_is_npu_txfree(q) &&
++	    !(mt76_npu_device_active(dev) && mt76_queue_is_wed_rro(q))) {
+ 		int i;
+ 
+ 		/* clear descriptors */
+diff --git a/mt7996/dma.c b/mt7996/dma.c
+index 1c051ae..912da62 100644
+--- a/mt7996/dma.c
++++ b/mt7996/dma.c
+@@ -1072,8 +1072,12 @@ void mt7996_dma_reset(struct mt7996_dev *dev, bool force)
+ 		}
+ 		if (mt76_npu_device_active(&dev->mt76) &&
+ 		    !mtk_wed_device_active(&dev->mt76.mmio.wed) &&
+-		    mt7996_has_hwrro(dev) && mt76_queue_is_wed_rro(q))
++		    (mt76_queue_is_npu_txfree(q) ||
++		     (mt7996_has_hwrro(dev) && mt76_queue_is_wed_rro(q)))) {
++			if (force)
++				mt76_queue_reset(dev, q, true);
+ 			continue;
++		}
+ 		mt76_queue_reset(dev, q, true);
+ 	}
+ 
+diff --git a/mt7996/init.c b/mt7996/init.c
+index fd74ab5..742f1fb 100644
+--- a/mt7996/init.c
++++ b/mt7996/init.c
+@@ -1276,6 +1276,81 @@ static int mt7996_wed_rro_init(struct mt7996_dev *dev)
+ 	return mt7996_dma_rro_init(dev);
+ }
+ 
++void mt7996_rro_reinit(struct mt7996_dev *dev)
++{
++	u32 val = FIELD_PREP(WED_RRO_ADDR_SIGNATURE_MASK, 0xff);
++	struct mt7996_wed_rro_addr *addr;
++	int i, j;
++
++	if (!mt7996_has_hwrro(dev))
++		return;
++
++	if (dev->mt76.hwrro_mode == MT76_HWRRO_V3) {
++		for (i = 0; i < ARRAY_SIZE(dev->wed_rro.ba_bitmap); i++) {
++			if (dev->wed_rro.ba_bitmap[i].ptr)
++				memset(dev->wed_rro.ba_bitmap[i].ptr, 0,
++				       MT7996_RRO_BA_BITMAP_CR_SIZE);
++		}
++	}
++
++	for (i = 0; i < ARRAY_SIZE(dev->wed_rro.addr_elem); i++) {
++		if (!dev->wed_rro.addr_elem[i].ptr)
++			continue;
++
++		memset(dev->wed_rro.addr_elem[i].ptr, 0,
++		       MT7996_RRO_WINDOW_MAX_SIZE * sizeof(*addr));
++
++		addr = dev->wed_rro.addr_elem[i].ptr;
++		for (j = 0; j < MT7996_RRO_WINDOW_MAX_SIZE; j++) {
++			addr->data = cpu_to_le32(val);
++			addr++;
++		}
++
++		if (is_mt7996(&dev->mt76) &&
++		    mt76_npu_device_active(&dev->mt76))
++			mt76_npu_send_txrx_addr(&dev->mt76, 0, i,
++					dev->wed_rro.addr_elem[i].phy_addr,
++					0, 0);
++	}
++
++	for (i = 0; i < ARRAY_SIZE(dev->wed_rro.msdu_pg); i++) {
++		if (dev->wed_rro.msdu_pg[i].ptr)
++			memset(dev->wed_rro.msdu_pg[i].ptr, 0,
++			       MT7996_RRO_MSDU_PG_SIZE_PER_CR);
++	}
++
++	if (!mtk_wed_device_active(&dev->mt76.mmio.wed) &&
++	    dev->mt76.hwrro_mode == MT76_HWRRO_V3_1) {
++		if (dev->wed_rro.emi_rings_cpu.ptr)
++			memset(dev->wed_rro.emi_rings_cpu.ptr, 0,
++			       sizeof(*dev->wed_rro.emi_rings_cpu.ptr));
++		if (dev->wed_rro.emi_rings_dma.ptr)
++			memset(dev->wed_rro.emi_rings_dma.ptr, 0,
++			       sizeof(*dev->wed_rro.emi_rings_dma.ptr));
++	}
++
++	if (dev->wed_rro.session.ptr) {
++		memset(dev->wed_rro.session.ptr, 0,
++		       MT7996_RRO_WINDOW_MAX_LEN * sizeof(*addr));
++		addr = dev->wed_rro.session.ptr;
++		for (i = 0; i < MT7996_RRO_WINDOW_MAX_LEN; i++) {
++			addr->data = cpu_to_le32(val);
++			addr++;
++		}
++
++		if (is_mt7996(&dev->mt76) &&
++		    mt76_npu_device_active(&dev->mt76))
++			mt76_npu_send_txrx_addr(&dev->mt76, 1, 0,
++						dev->wed_rro.session.phy_addr,
++						0, 0);
++	}
++
++	mt7996_rro_hw_init(dev);
++
++	if (!mt76_npu_device_active(&dev->mt76))
++		mt7996_irq_enable(dev, MT_INT_RRO_RX_DONE);
++}
++
+ static void mt7996_wed_rro_free(struct mt7996_dev *dev)
+ {
+ 	int i;
+diff --git a/mt7996/mac.c b/mt7996/mac.c
+index 848becf..9375756 100644
+--- a/mt7996/mac.c
++++ b/mt7996/mac.c
+@@ -2662,6 +2662,8 @@ mt7996_mac_restart(struct mt7996_dev *dev)
+ 					    false);
+ 		mt7996_irq_enable(dev, wed_irq_mask);
+ 		mt7996_irq_disable(dev, 0);
++	} else if (mt7996_has_hwrro(dev)) {
++		mt7996_rro_reinit(dev);
+ 	}
+ 
+ 	if (mtk_wed_device_active(&dev->mt76.mmio.wed_hif2)) {
+diff --git a/mt7996/mcu.c b/mt7996/mcu.c
+index b25a8fe..bd80f1c 100644
+--- a/mt7996/mcu.c
++++ b/mt7996/mcu.c
+@@ -496,8 +496,9 @@ mt7996_mcu_cmd_lost(struct mt76_dev *mdev, int cmd)
+ {
+ 	struct mt7996_dev *dev = container_of(mdev, struct mt7996_dev, mt76);
+ 
+-	if (cmd & (MT7996_MCU_CMD_BCN_TEMPLATE | MT7996_MCU_CMD_L1_TRIGGER |
+-		   MT7996_MCU_CMD_THERMAL_QUERY))
++	if ((cmd & (MT7996_MCU_CMD_BCN_TEMPLATE | MT7996_MCU_CMD_L1_TRIGGER |
++		    MT7996_MCU_CMD_THERMAL_QUERY)) ||
++	    cmd == MCU_WM_UNI_CMD_QUERY(GET_MIB_INFO))
+ 		return;
+ 
+ 	spin_lock_bh(&dev->mt76.lock);
+@@ -528,6 +529,12 @@ mt7996_mcu_parse_response(struct mt76_dev *mdev, int cmd,
+ 				seq);
+ 			return -ETIMEDOUT;
+ 		}
++		if (cmd == MCU_WM_UNI_CMD_QUERY(GET_MIB_INFO)) {
++			dev_warn_ratelimited(mdev->dev,
++				"MIB query (seq %d) timeout; skipping stats update\n",
++				seq);
++			return -ETIMEDOUT;
++		}
+ 
+ 		dev_err(mdev->dev, "Message %08x (seq %d) timeout\n",
+ 			cmd, seq);
+diff --git a/mt7996/mt7996.h b/mt7996/mt7996.h
+index 43d960d..ef4fec5 100644
+--- a/mt7996/mt7996.h
++++ b/mt7996/mt7996.h
+@@ -1092,6 +1092,7 @@ extern struct pci_driver mt7996_hif_driver;
+ struct mt7996_dev *mt7996_mmio_probe(struct device *pdev,
+ 				     void __iomem *mem_base, u32 device_id);
+ void mt7996_rro_hw_init(struct mt7996_dev *dev);
++void mt7996_rro_reinit(struct mt7996_dev *dev);
+ void mt7996_wfsys_reset(struct mt7996_dev *dev);
+ irqreturn_t mt7996_irq_handler(int irq, void *dev_instance);
+ u64 __mt7996_get_tsf(struct ieee80211_hw *hw, struct mt7996_vif_link *link);

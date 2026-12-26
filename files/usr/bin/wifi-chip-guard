@@ -1,0 +1,84 @@
+#!/bin/sh
+# Reboots the router when the MT7996 Wi-Fi chip is dead and driver recovery did
+# not restore traffic. Runs from cron every minute.
+# Requires BOTH: a chip error in dmesg since boot, and NEED consecutive minutes
+# with zero station RX packet progress across all active AP interfaces.
+# Bootloop protection: skips uptime < GRACE seconds, and enforces a persistent
+# circuit-breaker allowing at most MAX auto-reboots per COOLDOWN seconds.
+S=${S:-/tmp/wifi-chip-guard}
+HIST=${HIST:-/etc/wifi-chip-guard.history}
+GRACE=${GRACE:-600}
+NEED=${NEED:-3}
+MAX=${MAX:-1}
+COOLDOWN=${COOLDOWN:-86400}
+
+log() {
+	prio="${2:-daemon.warn}"
+	logger -t wifi-chip-guard -p "$prio" "$1"
+	[ -n "${DRY:-}" ] && echo "$1"
+}
+kmsg() { [ -n "${DRY:-}" ] && cat "$DRY/dmesg" || dmesg; }
+up() { [ -n "${DRY:-}" ] && cat "$DRY/up" || cut -d. -f1 /proc/uptime; }
+sta() {
+	if [ -n "${DRY:-}" ]; then
+		cat "$DRY/sta"
+		return
+	fi
+	for iface in $(iw dev 2>/dev/null | awk '
+		/^[[:space:]]*Interface / { cur=$2; type="" }
+		/^[[:space:]]*type / { if ($2 == "AP" && cur != "") print cur }'); do
+		timeout 10 iw dev "$iface" station dump 2>/dev/null |
+			awk -v iface="$iface" '/^Station/ { m=$2 } /rx packets:/ { print iface"-"m, $3 }'
+	done
+}
+
+mkdir -p "$S"
+exec 9>"$S/lock"
+flock -n 9 || exit 0
+
+[ "$(up)" -ge "$GRACE" ] || exit 0
+
+if [ ! -f "$S/error" ]; then
+	kmsg | grep -E 'mt7996e.*(Message [0-9a-f]+ .*timeout|chip full reset failed|full reset failed|Timeout for initializing firmware|wfsys reset fail)|Hardware restart was requested|indicated firmware crash' | tail -1 > "$S/e"
+	[ -s "$S/e" ] || exit 0
+	mv "$S/e" "$S/error"
+	log "Wi-Fi chip error seen, now watching traffic: $(cut -c1-110 "$S/error")"
+fi
+
+sta > "$S/cur"
+# alive = a new client, or any known client whose RX frame count changed
+alive=1
+[ -f "$S/prev" ] && alive=$(awk '
+	NR == FNR { p[$1]=$2; next }
+	!($1 in p) || $2 != p[$1] { n++ }
+	END { print n+0 }' "$S/prev" "$S/cur")
+[ -s "$S/prev" ] || [ ! -f "$S/prev" ] || [ -s "$S/cur" ] || alive=0
+mv "$S/cur" "$S/prev"
+
+if [ "$alive" -gt 0 ]; then
+	echo 0 > "$S/dead"
+	exit 0
+fi
+
+n=$(( $(cat "$S/dead" 2>/dev/null || echo 0) + 1 ))
+echo "$n" > "$S/dead"
+[ "$n" -ge "$NEED" ] || exit 0
+
+now=$(date +%s)
+recent=$(awk -v n="$now" -v w="$COOLDOWN" '$1 > n - w && $1 <= n { c++ } END { print c+0 }' "$HIST" 2>/dev/null)
+recent=${recent:-0}
+if [ "$recent" -ge "$MAX" ]; then
+	[ $((n % 30)) -eq "$NEED" ] &&
+		log "CIRCUIT-BREAKER OPEN: Wi-Fi dead for ${n}m after chip error, already auto-rebooted ${recent}/${MAX} time(s) within ${COOLDOWN}s cooldown; NOT rebooting" daemon.crit
+	exit 0
+fi
+
+mkdir -p "$(dirname "$HIST")"
+echo "$now $(date '+%F %T')" >> "$HIST"
+sync
+log "Wi-Fi is dead for ${n}m after a chip error: rebooting router (${recent}/${MAX} used in ${COOLDOWN}s window)" daemon.crit
+[ -n "${DRY:-}" ] && { echo REBOOT; exit 0; }
+sleep 4
+reboot
+sleep 60
+reboot -f

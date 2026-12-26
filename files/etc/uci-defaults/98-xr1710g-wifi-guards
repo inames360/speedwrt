@@ -1,0 +1,35 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Install XR1710G Wi-Fi guard cron entries idempotently and stop legacy
+# sysupgrade.conf entries from shadowing squashfs updates to /usr/bin guards.
+
+case "$(cat /tmp/sysinfo/board_name 2>/dev/null)" in
+gemtek,xr1710g|gemtek,xr1710g-ubi)
+	;;
+*)
+	exit 0
+	;;
+esac
+
+if [ -f /etc/sysupgrade.conf ]; then
+	sed -i '\#^/usr/bin/wifi6g-guard$#d; \#^/usr/bin/wifi-chip-guard$#d' /etc/sysupgrade.conf
+fi
+
+mkdir -p /etc/crontabs
+touch /etc/crontabs/root
+
+changed=0
+for line in '* * * * * /usr/bin/wifi6g-guard' '* * * * * /usr/bin/wifi-chip-guard'; do
+	if ! grep -qxF "$line" /etc/crontabs/root 2>/dev/null; then
+		echo "$line" >> /etc/crontabs/root
+		changed=1
+	fi
+done
+
+if [ "$changed" -eq 1 ] && [ -x /etc/init.d/cron ]; then
+	/etc/init.d/cron enable
+	/etc/init.d/cron restart
+fi
+
+exit 0

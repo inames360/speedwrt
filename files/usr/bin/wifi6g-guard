@@ -1,0 +1,118 @@
+#!/bin/sh
+# Heals the stuck 6 GHz state of the MT7996 firmware (openwrt/mt76 issue 1204):
+# downlink drops to MCS 0-2 with high retry counts until channel width toggles.
+# Runs from cron every minute. Manual trigger: wifi6g-guard force
+S=${S:-/tmp/wifi6g-guard}
+LIMIT=${LIMIT:-60000}
+MAXRATE=${MAXRATE:-900}
+WAIT=${WAIT:-1800}
+
+log() { logger -t wifi6g-guard -p daemon.warn "$*"; }
+
+discover_radio() {
+	if [ -n "${RADIO:-}" ]; then
+		return 0
+	fi
+	RADIO=$(uci show wireless 2>/dev/null | awk -F. '
+		$3 ~ /^band='\''6g'\''$/ { b[$2]=1 }
+		$3 ~ /^disabled='\''1'\''$/ { d[$2]=1 }
+		END { for (r in b) if (!(r in d)) { print r; exit } }')
+}
+
+discover_if() {
+	if [ -n "${IF:-}" ]; then
+		return 0
+	fi
+	IF=$(iw dev 2>/dev/null | awk '
+		/^[[:space:]]*Interface / { cur=$2; type=""; freq=0 }
+		/^[[:space:]]*type / { type=$2 }
+		/^[[:space:]]*channel [0-9]+ \([0-9]+ MHz\)/ {
+			match($0, /\([0-9]+ MHz\)/)
+			freq=substr($0, RSTART+1, RLENGTH-5)+0
+			if (type == "AP" && freq >= 5925 && freq <= 7125 && cur != "") {
+				print cur
+				exit
+			}
+		}')
+}
+
+mkdir -p "$S"
+exec 9>"$S/lock"
+flock -n 9 || exit 0
+
+discover_radio
+[ -n "${RADIO:-}" ] || exit 0
+discover_if
+[ -n "${IF:-}" ] || exit 0
+
+heal() {
+	want=$(uci -q get "wireless.$RADIO.htmode")
+	[ "$want" = EHT320 ] || exit 0
+	date +%s > "$S/last"
+	# Reload one radio only: reloading all radios at once can stall the chip.
+	# Staged without commit so a reboot mid-toggle restores saved width.
+	trap 'uci -q revert "wireless.$RADIO.htmode"; wifi reload "$RADIO"' EXIT INT TERM
+	uci set "wireless.$RADIO.htmode=EHT160"
+	wifi reload "$RADIO"
+	sleep 14
+	log "width now: $(iw dev "$IF" info 2>/dev/null | grep -o 'width: [0-9]* MHz')"
+	uci -q revert "wireless.$RADIO.htmode"
+	wifi reload "$RADIO"
+	trap - EXIT INT TERM
+	sleep 14
+	log "healed, width now: $(iw dev "$IF" info 2>/dev/null | grep -o 'width: [0-9]* MHz')"
+	rm -f "$S/prev" "$S/hits"
+}
+
+[ "${1:-}" = force ] && { log "forced"; heal; exit 0; }
+[ -n "$(uci -q changes wireless)" ] && exit 0
+
+# Perform a one-time toggle once the first 6 GHz client is connected after boot
+# (toggling with no client associated does not clear the post-boot stall).
+if [ ! -f "$S/boot" ]; then
+	[ "$(cut -d. -f1 /proc/uptime)" -ge 120 ] || exit 0
+	iw dev "$IF" station dump 2>/dev/null | awk '
+		/authorized:.*yes/ { a=1 }
+		/connected time:/ { if (a && $3 >= 5) ok=1; a=0 }
+		END { exit !ok }' || exit 0
+	touch "$S/boot"
+	log "first 6 GHz client since boot: one-time width toggle"
+	heal
+	rm -f "$S/last"
+	exit 0
+fi
+
+now=$(date +%s)
+iw dev "$IF" station dump 2>/dev/null | awk '
+	/^Station/ { m=$2 }
+	/tx retries:/ { r[m]=$3 }
+	/signal:/ { if (!(m in s)) s[m]=$2 }
+	/tx bitrate:/ { b[m]=int($3) }
+	END { for (m in r) print m, r[m], s[m], b[m] }' > "$S/cur"
+
+bad=0
+if [ -f "$S/prev" ] && [ -f "$S/time" ]; then
+	dt=$((now - $(cat "$S/time")))
+	[ "$dt" -ge 40 ] && [ "$dt" -le 90 ] && bad=$(awk -v dt="$dt" -v L="$LIMIT" -v R="$MAXRATE" '
+		NR == FNR { p[$1]=$2; next }
+		($1 in p) && $2 >= p[$1] && ($2 - p[$1]) * 60 / dt > L && $3 > -78 && $4 < R { n++ }
+		END { print n+0 }' "$S/prev" "$S/cur")
+fi
+
+mv "$S/cur" "$S/prev"
+echo "$now" > "$S/time"
+if [ "$bad" -gt 0 ]; then
+	hits=$(( $(cat "$S/hits" 2>/dev/null || echo 0) + 1 ))
+else
+	hits=0
+fi
+echo "$hits" > "$S/hits"
+[ "$hits" -ge 2 ] || exit 0
+
+last=$(cat "$S/last" 2>/dev/null || echo 0)
+[ $((now - last)) -ge "$WAIT" ] || {
+	log "6 GHz looks stuck again, but the last heal was less than ${WAIT}s ago"
+	exit 0
+}
+log "6 GHz stuck: high retries and low rate for 2 minutes; toggling the width"
+heal

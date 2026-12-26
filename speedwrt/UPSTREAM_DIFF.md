@@ -10,6 +10,9 @@ for use at the next upstream sync. The commit messages have the details.
 | Lean seed: overlay and generator | `speedwrt/`, `1710-lean.config` (generated) |
 | `mt7996e dl_ofdma=0` on XR1710G, until openwrt/mt76#1204 is fixed | `package/kernel/mt76` (`Makefile`, `999zzz-*.patch`) |
 | Probe error and thermal query fixes, until upstream has them | `package/kernel/mt76/patches/999zzzz-*.patch` |
+| MIB query timeout exemption and NPU/HWRRO full-reset re-init, until upstream has them | `package/kernel/mt76/patches/999zzzzz-*.patch` |
+| `hwmon.lua` nil guard for `-EBUSY` reads, until upstream has it | `patches/feeds/packages/utils/prometheus-node-exporter-lua/` |
+| Sanitized XR1710G Wi-Fi guard scripts (`wifi6g-guard`, `wifi-chip-guard`) | `files/usr/bin/`, `files/etc/uci-defaults/98-xr1710g-wifi-guards`, `files/lib/upgrade/keep.d/wifi-guards` |
 | NPU ping monitor off by default | `patches/feeds/naoki66_app/` |
 | `kernel.panic=10` | `target/linux/airoha/an7581/base-files/etc/sysctl.d/` |
 | Wi-Fi settings kept on sysupgrade, no PON watchdog on XR1710G | `03_wireless`, `17-xr1710g-wifi-defaults`, `99-pon-link-watchdog` |

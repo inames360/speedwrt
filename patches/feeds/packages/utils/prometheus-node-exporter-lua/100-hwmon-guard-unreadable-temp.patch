@@ -1,0 +1,47 @@
+--- a/utils/prometheus-node-exporter-lua/Makefile
++++ b/utils/prometheus-node-exporter-lua/Makefile
+@@ -5,7 +5,7 @@ include $(TOPDIR)/rules.mk
+ 
+ PKG_NAME:=prometheus-node-exporter-lua
+ PKG_VERSION:=2026.06.05
+-PKG_RELEASE:=1
++PKG_RELEASE:=2
+ 
+ PKG_MAINTAINER:=Etienne CHAMPETIER <champetier.etienne@gmail.com>
+ PKG_LICENSE:=Apache-2.0
+--- a/utils/prometheus-node-exporter-lua/files/usr/lib/lua/prometheus-collectors/hwmon.lua
++++ b/utils/prometheus-node-exporter-lua/files/usr/lib/lua/prometheus-collectors/hwmon.lua
+@@ -1,6 +1,7 @@
+ local fs = require "nixio.fs"
+ 
+ local function rtrim(s)
++  if not s then return "" end
+   return string.gsub(s, "\n$", "")
+ end
+ 
+@@ -38,16 +39,21 @@ local function scrape()
+     -- Produce node_hwmon_temp_celsius
+     for sensor_path in fs.glob(hwmon_path .. "/temp*_input") do
+       local sensor = string.gsub(fs.basename(sensor_path), "_input$", "")
+-      local temp = get_contents(sensor_path) / 1000
+-      metric_temp_celsius({chip=chip, sensor=sensor}, temp)
++      local raw = get_contents(sensor_path)
++      local temp = raw and tonumber(raw)
++      if temp then
++        metric_temp_celsius({chip=chip, sensor=sensor}, temp / 1000)
++      end
+     end
+ 
+     -- Produce node_hwmon_pwm
+     for sensor_path in fs.glob(hwmon_path .. "/pwm*") do
+       local sensor = fs.basename(sensor_path)
+       if string.match(sensor, "^pwm[0-9]+$") then
+-        local pwm = rtrim(get_contents(sensor_path))
+-        metric_pwm({chip=chip, sensor=sensor}, pwm)
++        local pwm = tonumber(rtrim(get_contents(sensor_path)))
++        if pwm then
++          metric_pwm({chip=chip, sensor=sensor}, pwm)
++        end
+       end
+     end
+   end
