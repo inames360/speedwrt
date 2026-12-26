@@ -1,16 +1,23 @@
 #!/bin/sh
 # Reboots the router when the MT7996 Wi-Fi chip is dead and driver recovery did
 # not restore traffic. Runs from cron every minute.
-# Requires BOTH: a chip error in dmesg since boot, and NEED consecutive minutes
-# with zero station RX packet progress across all active AP interfaces.
+# Requires BOTH: a new chip error in dmesg, and NEED consecutive minutes with
+# either connected clients but no RX packet progress, or no client at all and a
+# firmware that does not answer. No client and a live firmware is just idle.
+# RECOVER consecutive minutes of traffic settle the error: only a newer line in
+# dmesg starts the watch again.
 # Bootloop protection: skips uptime < GRACE seconds, and enforces a persistent
 # circuit-breaker allowing at most MAX auto-reboots per COOLDOWN seconds.
 S=${S:-/tmp/wifi-chip-guard}
 HIST=${HIST:-/etc/wifi-chip-guard.history}
+SNAP=${SNAP:-/etc/wifi-chip-guard-last-dmesg.txt}
+HWMON=${HWMON:-/sys/class/hwmon}
 GRACE=${GRACE:-600}
 NEED=${NEED:-3}
+RECOVER=${RECOVER:-2}
 MAX=${MAX:-1}
 COOLDOWN=${COOLDOWN:-86400}
+ERRORS='mt7996e.*(Message [0-9a-f]+ .*timeout|chip full reset failed|full reset failed|Timeout for initializing firmware|wfsys reset fail)|Hardware restart was requested|indicated firmware crash'
 
 log() {
 	prio="${2:-daemon.warn}"
@@ -19,17 +26,52 @@ log() {
 }
 kmsg() { [ -n "${DRY:-}" ] && cat "$DRY/dmesg" || dmesg; }
 up() { [ -n "${DRY:-}" ] && cat "$DRY/up" || cut -d. -f1 /proc/uptime; }
+count() { cat "$S/$1" 2>/dev/null || echo 0; }
+aps() {
+	if [ -n "${DRY:-}" ]; then
+		cat "$DRY/aps"
+		return
+	fi
+	timeout 10 iw dev 2>/dev/null | awk '
+		/^[[:space:]]*Interface / { cur=$2; type="" }
+		/^[[:space:]]*type / { if ($2 == "AP" && cur != "") print cur }'
+}
 sta() {
 	if [ -n "${DRY:-}" ]; then
 		cat "$DRY/sta"
 		return
 	fi
-	for iface in $(iw dev 2>/dev/null | awk '
-		/^[[:space:]]*Interface / { cur=$2; type="" }
-		/^[[:space:]]*type / { if ($2 == "AP" && cur != "") print cur }'); do
+	for iface in $(aps); do
 		timeout 10 iw dev "$iface" station dump 2>/dev/null |
 			awk -v iface="$iface" '/^Station/ { m=$2 } /rx packets:/ { print iface"-"m, $3 }'
 	done
+}
+
+# Prints the newest chip error after the one already settled. The lines carry
+# the kernel timestamp, so the same message at a later time is a new line.
+new_error() {
+	kmsg | grep -E "$ERRORS" | SETTLED="$(cat "$S/settled" 2>/dev/null)" awk '
+		$0 == ENVIRON["SETTLED"] { e=""; next }
+		{ e=$0 }
+		END { if (e != "") print e }'
+}
+
+# A temperature read is a query to the firmware (the driver caches the value
+# for 5 s only). It also fails while the driver is busy, so one band in one of
+# two tries is enough. Without any sensor, the driver is gone if no AP is left.
+firmware_alive() {
+	found=
+	for try in 1 2; do
+		for d in "$HWMON"/hwmon*; do
+			case "$(cat "$d/name" 2>/dev/null)" in mt7996_*) ;; *) continue ;; esac
+			found=1
+			t=$(timeout 10 cat "$d/temp1_input" 2>/dev/null)
+			case "$t" in ''|*[!0-9]*) ;; *) return 0 ;; esac
+		done
+		[ -n "$found" ] || break
+		[ "$try" = 1 ] && [ -z "${DRY:-}" ] && sleep 3
+	done
+	[ -z "$found" ] && [ -n "$(aps)" ]
 }
 
 mkdir -p "$S"
@@ -38,29 +80,56 @@ flock -n 9 || exit 0
 
 [ "$(up)" -ge "$GRACE" ] || exit 0
 
-if [ ! -f "$S/error" ]; then
-	kmsg | grep -E 'mt7996e.*(Message [0-9a-f]+ .*timeout|chip full reset failed|full reset failed|Timeout for initializing firmware|wfsys reset fail)|Hardware restart was requested|indicated firmware crash' | tail -1 > "$S/e"
-	[ -s "$S/e" ] || exit 0
-	mv "$S/e" "$S/error"
-	log "Wi-Fi chip error seen, now watching traffic: $(cut -c1-110 "$S/error")"
+new=$(new_error)
+if [ -n "$new" ] && [ "$new" != "$(cat "$S/error" 2>/dev/null)" ]; then
+	if [ ! -f "$S/error" ]; then
+		rm -f "$S/prev" "$S/dead"
+		log "Wi-Fi chip error seen, now watching traffic: $(printf '%s\n' "$new" | cut -c1-110)"
+	fi
+	printf '%s\n' "$new" > "$S/error"
+	echo 0 > "$S/good"
+fi
+[ -f "$S/error" ] || exit 0
+
+# BusyBox timeout leaves a watcher behind for a second: keep the lock from it.
+sta > "$S/cur" 9>&-
+if [ ! -f "$S/prev" ]; then
+	mv "$S/cur" "$S/prev"
+	exit 0
 fi
 
-sta > "$S/cur"
-# alive = a new client, or any known client whose RX frame count changed
-alive=1
-[ -f "$S/prev" ] && alive=$(awk '
-	NR == FNR { p[$1]=$2; next }
-	!($1 in p) || $2 != p[$1] { n++ }
-	END { print n+0 }' "$S/prev" "$S/cur")
-[ -s "$S/prev" ] || [ ! -f "$S/prev" ] || [ -s "$S/cur" ] || alive=0
+# traffic = a new client, or any known client whose RX frame count changed
+if [ -s "$S/cur" ]; then
+	why="clients connected, no RX progress"
+	moved=$(awk '
+		FILENAME == ARGV[1] { p[$1]=$2; next }
+		!($1 in p) || $2 != p[$1] { n++ }
+		END { print n+0 }' "$S/prev" "$S/cur")
+	[ "$moved" -gt 0 ] && state=traffic || state=dead
+else
+	why="no clients, firmware does not answer"
+	firmware_alive 9>&- && state=idle || state=dead
+fi
 mv "$S/cur" "$S/prev"
 
-if [ "$alive" -gt 0 ]; then
+if [ "$state" = traffic ]; then
+	echo 0 > "$S/dead"
+	good=$(( $(count good) + 1 ))
+	echo "$good" > "$S/good"
+	[ "$good" -ge "$RECOVER" ] || exit 0
+	mv "$S/error" "$S/settled"
+	rm -f "$S/prev" "$S/dead" "$S/good"
+	log "Wi-Fi traffic is back, chip error settled" daemon.notice
+	exit 0
+fi
+
+echo 0 > "$S/good"
+if [ "$state" = idle ]; then
 	echo 0 > "$S/dead"
 	exit 0
 fi
 
-n=$(( $(cat "$S/dead" 2>/dev/null || echo 0) + 1 ))
+n=$(( $(count dead) + 1 ))
 echo "$n" > "$S/dead"
 [ "$n" -ge "$NEED" ] || exit 0
 
@@ -76,7 +145,10 @@ fi
 mkdir -p "$(dirname "$HIST")"
 echo "$now $(date '+%F %T')" >> "$HIST"
 sync
-log "Wi-Fi is dead for ${n}m after a chip error: rebooting router (${recent}/${MAX} used in ${COOLDOWN}s window)" daemon.crit
+log "Wi-Fi is dead for ${n}m after a chip error ($why): rebooting router (${recent}/${MAX} used in ${COOLDOWN}s window)" daemon.crit
+# Keep the kernel log across the reboot. It lists client MACs: root only.
+(umask 077; kmsg | tail -n 1000 > "$SNAP") 2>/dev/null
+sync
 [ -n "${DRY:-}" ] && { echo REBOOT; exit 0; }
 sleep 4
 reboot
