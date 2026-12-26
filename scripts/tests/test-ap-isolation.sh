@@ -18,7 +18,9 @@ export PATH="/tmp/ap-isolation-bin:$PATH"
 sed 's|/sys/class/ieee80211/phy0|/tmp/ap-phy0|g' \
 	/w/package/network/config/airoha-an7581-mt7996-board/files/etc/uci-defaults/03_wireless \
 	> /tmp/ap-wireless.sh
-sed 's/sleep 2/:/' \
+# One bridged AP port which the flowtable lacks, so the hotplug script reloads.
+mkdir -p /tmp/ap-net/phy0-ap0/master
+sed -e 's/sleep 2/:/' -e 's|/sys/class/net/|/tmp/ap-net/|g' \
 	/w/package/network/config/airoha-an7581-mt7996-board/files/etc/hotplug.d/net/99-ppe-reload \
 	> /tmp/ap-hotplug.sh
 firewall_defaults=/w/target/linux/airoha/an7581/base-files/etc/uci-defaults/18-xr1710g-firewall-defaults
