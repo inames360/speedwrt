@@ -2,10 +2,13 @@
 # Reboots the router when the MT7996 Wi-Fi chip is dead and driver recovery did
 # not restore traffic. Runs from cron every minute.
 # Requires BOTH: a new chip error in dmesg, and NEED consecutive minutes with
-# either connected clients but no RX packet progress, or no client at all and a
-# firmware that does not answer. No client and a live firmware is just idle.
-# RECOVER consecutive minutes of traffic settle the error: only a newer line in
-# dmesg starts the watch again.
+# one of: connected clients but no RX packet progress; no client at all and a
+# firmware that does not answer; a band that sends no beacons. No client, a live
+# firmware and beacons on each band is just idle.
+# If only the beacons of a band are missing, that radio is restarted first, once
+# per watch, and the router reboots only if this does not help.
+# RECOVER consecutive minutes of traffic with beacons on each band settle the
+# error: only a newer line in dmesg starts the watch again.
 # Bootloop protection: skips uptime < GRACE seconds, and enforces a persistent
 # circuit-breaker allowing at most MAX auto-reboots per COOLDOWN seconds.
 S=${S:-/tmp/wifi-chip-guard}
@@ -47,6 +50,52 @@ sta() {
 	done
 }
 
+# Prints "frequency active-ms transmit-ms" of each band with an enabled AP. An AP
+# which waits for a radar check sends no beacons and is left out.
+air() {
+	if [ -n "${DRY:-}" ]; then
+		cat "$DRY/air"
+		return
+	fi
+	timeout 10 iw dev 2>/dev/null | awk '
+		/^[[:space:]]*Interface / { cur=$2; type="" }
+		/^[[:space:]]*type / { type=$2 }
+		/^[[:space:]]*channel [0-9]+ \([0-9]+ MHz\)/ {
+			if (type == "AP" && cur != "") print cur, substr($3, 2)
+		}' | while read -r iface freq; do
+		[ "$(ubus -t 5 call "hostapd.$iface" get_status 2>/dev/null |
+			jsonfilter -e '@.status' 2>/dev/null)" = ENABLED ] || continue
+		timeout 10 iw dev "$iface" survey dump 2>/dev/null | awk -v f="$freq" '
+			/frequency:/ { use=($2 == f && /in use/) }
+			use && /channel active time:/ { a=$4 }
+			use && /channel transmit time:/ { t=$4 }
+			END { if (a != "" && t != "") print f, a, t }'
+	done | awk '!seen[$1]++'
+}
+# Prints the bands which were on air for less than 0.1 % of the time since the
+# last run. Beacons alone take 0.4 % or more (XR1710G, one BSS per band).
+silent() {
+	[ -f "$S/air" ] || return 0
+	awk '
+		FILENAME == ARGV[1] { a[$1]=$2; t[$1]=$3; next }
+		($1 in a) && $2 - a[$1] >= 20000 && $3 >= t[$1] &&
+			($3 - t[$1]) * 1000 < $2 - a[$1] { print $1 }' "$S/air" "$S/air.cur"
+}
+restart_radio() {
+	band=5g
+	[ "$1" -lt 3000 ] && band=2g
+	[ "$1" -ge 5925 ] && band=6g
+	[ -n "${DRY:-}" ] && { echo "RESTART $band"; return; }
+	radio=$(uci show wireless 2>/dev/null | awk -F. -v want="band='$band'" '
+		$3 == want { b[$2]=1 }
+		$3 == "disabled='\''1'\''" { d[$2]=1 }
+		END { for (r in b) if (!(r in d)) { print r; exit } }')
+	[ -n "$radio" ] || return
+	wifi down "$radio"
+	sleep 5
+	wifi up "$radio"
+}
+
 # Prints the newest chip error after the one already settled. The lines carry
 # the kernel timestamp, so the same message at a later time is a new line.
 new_error() {
@@ -83,7 +132,7 @@ flock -n 9 || exit 0
 new=$(new_error)
 if [ -n "$new" ] && [ "$new" != "$(cat "$S/error" 2>/dev/null)" ]; then
 	if [ ! -f "$S/error" ]; then
-		rm -f "$S/prev" "$S/dead"
+		rm -f "$S/prev" "$S/dead" "$S/air" "$S/restarted"
 		log "Wi-Fi chip error seen, now watching traffic: $(printf '%s\n' "$new" | cut -c1-110)"
 	fi
 	printf '%s\n' "$new" > "$S/error"
@@ -93,6 +142,9 @@ fi
 
 # BusyBox timeout leaves a watcher behind for a second: keep the lock from it.
 sta > "$S/cur" 9>&-
+air > "$S/air.cur" 9>&-
+mute=$(silent)
+mv "$S/air.cur" "$S/air"
 if [ ! -f "$S/prev" ]; then
 	mv "$S/cur" "$S/prev"
 	exit 0
@@ -112,13 +164,20 @@ else
 fi
 mv "$S/cur" "$S/prev"
 
+only_mute=
+if [ -n "$mute" ] && [ "$state" != dead ]; then
+	state=dead
+	only_mute=1
+	why="no beacons on $(echo $mute) MHz"
+fi
+
 if [ "$state" = traffic ]; then
 	echo 0 > "$S/dead"
 	good=$(( $(count good) + 1 ))
 	echo "$good" > "$S/good"
 	[ "$good" -ge "$RECOVER" ] || exit 0
 	mv "$S/error" "$S/settled"
-	rm -f "$S/prev" "$S/dead" "$S/good"
+	rm -f "$S/prev" "$S/dead" "$S/good" "$S/air" "$S/restarted"
 	log "Wi-Fi traffic is back, chip error settled" daemon.notice
 	exit 0
 fi
@@ -132,6 +191,14 @@ fi
 n=$(( $(count dead) + 1 ))
 echo "$n" > "$S/dead"
 [ "$n" -ge "$NEED" ] || exit 0
+
+if [ -n "$only_mute" ] && [ ! -f "$S/restarted" ]; then
+	touch "$S/restarted"
+	echo 0 > "$S/dead"
+	log "Wi-Fi has $why for ${n}m after a chip error: restarting the radio"
+	for freq in $mute; do restart_radio "$freq" 9>&-; done
+	exit 0
+fi
 
 now=$(date +%s)
 recent=$(awk -v n="$now" -v w="$COOLDOWN" '$1 > n - w && $1 <= n { c++ } END { print c+0 }' "$HIST" 2>/dev/null)
