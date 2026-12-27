@@ -45,6 +45,17 @@ discover_radio
 discover_if
 [ -n "${IF:-}" ] || exit 0
 
+# A client that stays connected through the toggle keeps sending at 160 MHz and
+# receives at a low MCS until it connects again, so disconnect each one once.
+reconnect() {
+	iw dev "$IF" info 2>/dev/null | grep -q 'width: 320 MHz' || return 0
+	for mac in $(iw dev "$IF" station dump 2>/dev/null | awk '/^Station/ { print $2 }'); do
+		ubus call "hostapd.$IF" del_client \
+			"{\"addr\":\"$mac\",\"reason\":1,\"deauth\":true}" ||
+			log "could not disconnect a client after the toggle"
+	done
+}
+
 heal() {
 	want=$(uci -q get "wireless.$RADIO.htmode")
 	[ "$want" = EHT320 ] || exit 0
@@ -61,26 +72,12 @@ heal() {
 	trap - EXIT INT TERM
 	sleep 14
 	log "healed, width now: $(iw dev "$IF" info 2>/dev/null | grep -o 'width: [0-9]* MHz')"
+	reconnect
 	rm -f "$S/prev" "$S/hits"
 }
 
 [ "${1:-}" = force ] && { log "forced"; heal; exit 0; }
 [ -n "$(uci -q changes wireless)" ] && exit 0
-
-# Perform a one-time toggle once the first 6 GHz client is connected after boot
-# (toggling with no client associated does not clear the post-boot stall).
-if [ ! -f "$S/boot" ]; then
-	[ "$(cut -d. -f1 /proc/uptime)" -ge 120 ] || exit 0
-	iw dev "$IF" station dump 2>/dev/null | awk '
-		/authorized:.*yes/ { a=1 }
-		/connected time:/ { if (a && $3 >= 5) ok=1; a=0 }
-		END { exit !ok }' || exit 0
-	touch "$S/boot"
-	log "first 6 GHz client since boot: one-time width toggle"
-	heal
-	rm -f "$S/last"
-	exit 0
-fi
 
 now=$(date +%s)
 iw dev "$IF" station dump 2>/dev/null | awk '

@@ -17,6 +17,7 @@ for use at the next upstream sync. The commit messages have the details.
 | `hwmon.lua` nil/tonumber guard for `-EBUSY` reads (Lua 5.1 `rtrim` single return value), until upstream has it | `patches/feeds/packages/utils/prometheus-node-exporter-lua/` (`PKG_RELEASE:=3`) |
 | Sanitized XR1710G Wi-Fi guard scripts (`wifi6g-guard`, `wifi-chip-guard`) | `files/usr/bin/`, `files/etc/uci-defaults/98-xr1710g-wifi-guards`, `files/lib/upgrade/keep.d/wifi-guards` |
 | `wifi-chip-guard`: an error is settled after 2 minutes of client traffic and only a newer `dmesg` line starts the watch again; without clients the chip counts as dead only if the firmware does not answer a temperature read; a band without beacons after a chip error gets its radio restarted once, then the router reboots; the kernel log is saved to `/etc/wifi-chip-guard-last-dmesg.txt` before the reboot (root only, lists client MACs, not kept by sysupgrade) | `files/usr/bin/wifi-chip-guard`, test: `scripts/tests/test-wifi-chip-guard.sh` |
+| `wifi6g-guard`: no width toggle after boot, only when 6 GHz is stuck for 2 minutes; after a toggle each 6 GHz client is disconnected once, as it stays slow until it connects again | `files/usr/bin/wifi6g-guard`, `scripts/tests/test-wifi6g-guard.sh` |
 | `99-ppe-reload` waits for the bridge ports before the fw4 reload, from upstream PR #152 | `package/network/config/airoha-an7581-mt7996-board` (`PKG_RELEASE:=3`), `scripts/tests/test-ap-isolation.sh` |
 | Stock watchcat stays disabled across sysupgrades (`e3b8ca4`) | `target/linux/airoha/an7581/base-files/etc/uci-defaults/98-watchcat-defaults` |
 | NPU ping monitor off by default | `patches/feeds/naoki66_app/` |
@@ -46,4 +47,7 @@ After a sync run `bash speedwrt/gen-lean-config.sh` and commit the result.
 | ca-certificates | 20261130 |
 | dnsmasq | 2.93 with patches 016 to 036 |
 | dropbear | 2026.95 |
+| procd | 2026-12-14 (GHSA-mj72-jhc6-x82j, GHSA-prm4-4v9v-r56r) |
+| Flowtable: offload bit cleared once | openwrt `e8dd3e1e151`, `707-v7.5-*.patch` |
+| Unwired RTD2 sensor disabled | openwrt `6189edf2ca2`; `an7581-xr1710g.dts` has its own `hwmon@2e` node, so keep the change there until upstream has it |
 | LuCI fixes in `patches/feeds/luci/`: firewall tooltip, apk `--rdepends` | drop when the luci hash in `feeds.conf` is newer than 2026-12-22 |
