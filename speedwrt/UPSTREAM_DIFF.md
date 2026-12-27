@@ -47,6 +47,7 @@ After a sync run `bash speedwrt/gen-lean-config.sh` and commit the result.
 | ca-certificates | 20261130 |
 | dnsmasq | 2.93 with patches 016 to 036 |
 | dropbear | 2026.95 |
+| hostapd: `050-Fix-OpenWrt-13156.patch` dropped | openwrt `514ed9c98ec`; bring it back if roaming between 5 and 6 GHz stalls |
 | procd | 2026-12-14 (GHSA-mj72-jhc6-x82j, GHSA-prm4-4v9v-r56r) |
 | Flowtable: offload bit cleared once | openwrt `e8dd3e1e151`, `707-v7.5-*.patch` |
 | Unwired RTD2 sensor disabled | openwrt `6189edf2ca2`; `an7581-xr1710g.dts` has its own `hwmon@2e` node, so keep the change there until upstream has it |
