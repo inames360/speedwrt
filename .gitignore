@@ -14,7 +14,11 @@
 /logs
 /feeds
 /feeds.conf
-/files
+# Local rootfs overlay: ignored, as it may hold secrets (keys, /etc/config,
+# uci-defaults with passwords). Only the guard scripts show up in git status.
+/files/**
+!/files/**/
+!/files/**/*-guard*
 /target/linux/feeds
 /overlay
 /package/feeds
