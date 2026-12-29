@@ -51,7 +51,7 @@ reconnect() {
 	iw dev "$IF" info 2>/dev/null | grep -q 'width: 320 MHz' || return 0
 	for mac in $(iw dev "$IF" station dump 2>/dev/null | awk '/^Station/ { print $2 }'); do
 		ubus call "hostapd.$IF" del_client \
-			"{\"addr\":\"$mac\",\"reason\":1,\"deauth\":true}" ||
+			"{\"addr\":\"$mac\",\"reason\":1,\"deauth\":true}" 9>&- ||
 			log "could not disconnect a client after the toggle"
 	done
 }
@@ -62,13 +62,14 @@ heal() {
 	date +%s > "$S/last"
 	# Reload one radio only: reloading all radios at once can stall the chip.
 	# Staged without commit so a reboot mid-toggle restores saved width.
-	trap 'uci -q revert "wireless.$RADIO.htmode"; wifi reload "$RADIO"' EXIT INT TERM
+	# Keep lock fd 9 out of wifi reload/ubus children so future cron runs never wedge.
+	trap 'uci -q revert "wireless.$RADIO.htmode"; wifi reload "$RADIO" 9>&-' EXIT INT TERM
 	uci set "wireless.$RADIO.htmode=EHT160"
-	wifi reload "$RADIO"
+	wifi reload "$RADIO" 9>&-
 	sleep 14
 	log "width now: $(iw dev "$IF" info 2>/dev/null | grep -o 'width: [0-9]* MHz')"
 	uci -q revert "wireless.$RADIO.htmode"
-	wifi reload "$RADIO"
+	wifi reload "$RADIO" 9>&-
 	trap - EXIT INT TERM
 	sleep 14
 	log "healed, width now: $(iw dev "$IF" info 2>/dev/null | grep -o 'width: [0-9]* MHz')"

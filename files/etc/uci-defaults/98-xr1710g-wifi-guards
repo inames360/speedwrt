@@ -13,8 +13,14 @@ gemtek,xr1710g|gemtek,xr1710g-ubi)
 esac
 
 if [ -f /etc/sysupgrade.conf ] && grep -qE '^/usr/bin/(wifi6g-guard|wifi-chip-guard)$' /etc/sysupgrade.conf; then
-	grep -vE '^/usr/bin/(wifi6g-guard|wifi-chip-guard)$' /etc/sysupgrade.conf > /etc/sysupgrade.conf.tmp &&
+	# grep -v exits 1 when every line is filtered out; still replace the file.
+	rc=0
+	grep -vE '^/usr/bin/(wifi6g-guard|wifi-chip-guard)$' /etc/sysupgrade.conf > /etc/sysupgrade.conf.tmp || rc=$?
+	if [ "$rc" -le 1 ]; then
 		mv /etc/sysupgrade.conf.tmp /etc/sysupgrade.conf
+	else
+		rm -f /etc/sysupgrade.conf.tmp
+	fi
 fi
 
 mkdir -p /etc/crontabs
